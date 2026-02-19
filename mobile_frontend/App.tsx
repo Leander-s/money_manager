@@ -1,5 +1,5 @@
 import { StatusBar } from 'expo-status-bar';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Linking, StyleSheet } from 'react-native';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 
@@ -19,6 +19,12 @@ import {
     AuthToken,
     User,
 } from './src/api';
+import {
+    clearAuthToken,
+    isAuthTokenValid,
+    loadAuthToken,
+    saveAuthToken,
+} from './src/authStorage';
 import { theme } from './src/theme';
 
 type Screen =
@@ -36,6 +42,8 @@ export default function App() {
     const [currentUser, setCurrentUser] = useState<User | null>(null);
     const [resetEmail, setResetEmail] = useState<string | null>(null);
     const [resetToken, setResetToken] = useState<string | null>(null);
+    const [restoringAuth, setRestoringAuth] = useState(true);
+    const skipAutoLoginRef = useRef(false);
 
     useEffect(() => {
         const handleUrl = (url: string | null) => {
@@ -43,6 +51,7 @@ export default function App() {
             if (!token) {
                 return;
             }
+            skipAutoLoginRef.current = true;
             setResetToken(token);
             setScreen('reset-password');
         };
@@ -57,10 +66,53 @@ export default function App() {
         };
     }, []);
 
+    useEffect(() => {
+        let cancelled = false;
+
+        const restoreAuth = async () => {
+            try {
+                const storedToken = await loadAuthToken();
+                if (!storedToken || !isAuthTokenValid(storedToken)) {
+                    if (storedToken) {
+                        await clearAuthToken();
+                    }
+                    return;
+                }
+
+                if (skipAutoLoginRef.current) {
+                    return;
+                }
+
+                const user = await fetchCurrentUser(storedToken);
+                if (cancelled || skipAutoLoginRef.current) {
+                    return;
+                }
+                setAuthToken(storedToken);
+                setCurrentUser(user);
+                setScreen('main');
+            } catch (error) {
+                if (isAuthFailure(error)) {
+                    await clearAuthToken();
+                }
+            } finally {
+                if (!cancelled) {
+                    setRestoringAuth(false);
+                }
+            }
+        };
+
+        restoreAuth();
+
+        return () => {
+            cancelled = true;
+        };
+    }, []);
+
     const handleLogin = async (email: string, password: string) => {
         try {
             const token = await login({ email, password });
             const user = await fetchCurrentUser(token);
+            await saveAuthToken(token);
             setAuthToken(token);
             setCurrentUser(user);
             setScreen('main');
@@ -81,6 +133,7 @@ export default function App() {
     };
 
     const handleLogout = () => {
+        clearAuthToken().catch(() => null);
         setAuthToken(null);
         setCurrentUser(null);
         setScreen('login');
@@ -113,6 +166,14 @@ export default function App() {
         setResetEmail(null);
         setResetToken(null);
     };
+
+    if (restoringAuth) {
+        return (
+            <SafeAreaProvider style={styles.container}>
+                <StatusBar style="light" />
+            </SafeAreaProvider>
+        );
+    }
 
     return (
         <SafeAreaProvider style={styles.container}>
@@ -164,6 +225,15 @@ function getErrorMessage(error: unknown) {
         return error.message;
     }
     return 'Something went wrong';
+}
+
+function isAuthFailure(error: unknown): boolean {
+    if (!(error instanceof Error)) {
+        return false;
+    }
+
+    const withStatus = error as Error & { status?: number };
+    return withStatus.status === 401 || withStatus.status === 403;
 }
 
 function getResetTokenFromUrl(url: string | null): string | null {

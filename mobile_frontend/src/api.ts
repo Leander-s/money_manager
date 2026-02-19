@@ -54,11 +54,19 @@ export type ResetPasswordWithTokenRequest = {
     password: string;
 };
 
+type ApiError = Error & { status?: number };
+
+function buildApiError(message: string, status: number): ApiError {
+    const error = new Error(message || `Request failed with status ${status}`) as ApiError;
+    error.status = status;
+    return error;
+}
+
 async function requestJson<T>(path: string, options: RequestInit): Promise<T> {
     const response = await fetch(`${API_URL}${path}`, options);
     if (!response.ok) {
         const message = await response.text();
-        throw new Error(message || `Request failed with status ${response.status}`);
+        throw buildApiError(message, response.status);
     }
     return response.json() as Promise<T>;
 }
@@ -68,7 +76,7 @@ async function requestNoContent(path: string, options: RequestInit): Promise<voi
     const response = await fetch(`${API_URL}${path}`, options);
     if (!response.ok) {
         const message = await response.text();
-        throw new Error(message || `Request failed with status ${response.status}`);
+        throw buildApiError(message, response.status);
     }
 }
 
