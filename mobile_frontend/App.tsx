@@ -1,6 +1,7 @@
 import { StatusBar } from 'expo-status-bar';
+import * as SecureStore from 'expo-secure-store';
 import { useEffect, useState } from 'react';
-import { Linking, StyleSheet } from 'react-native';
+import { ActivityIndicator, Linking, StyleSheet, View } from 'react-native';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 
 import LoginScreen from './src/screens/LoginScreen';
@@ -21,6 +22,8 @@ import {
 } from './src/api';
 import { theme } from './src/theme';
 
+const AUTH_TOKEN_KEY = 'auth_token';
+
 type Screen =
     | 'login'
     | 'register'
@@ -36,6 +39,31 @@ export default function App() {
     const [currentUser, setCurrentUser] = useState<User | null>(null);
     const [resetEmail, setResetEmail] = useState<string | null>(null);
     const [resetToken, setResetToken] = useState<string | null>(null);
+    const [restoring, setRestoring] = useState(true);
+
+    useEffect(() => {
+        const restoreSession = async () => {
+            try {
+                const stored = await SecureStore.getItemAsync(AUTH_TOKEN_KEY);
+                if (stored) {
+                    const token: AuthToken = JSON.parse(stored);
+                    if (new Date(token.expiry) > new Date()) {
+                        const user = await fetchCurrentUser(token);
+                        setAuthToken(token);
+                        setCurrentUser(user);
+                        setScreen('main');
+                    } else {
+                        await SecureStore.deleteItemAsync(AUTH_TOKEN_KEY);
+                    }
+                }
+            } catch {
+                await SecureStore.deleteItemAsync(AUTH_TOKEN_KEY).catch(() => {});
+            } finally {
+                setRestoring(false);
+            }
+        };
+        restoreSession();
+    }, []);
 
     useEffect(() => {
         const handleUrl = (url: string | null) => {
@@ -61,6 +89,7 @@ export default function App() {
         try {
             const token = await login({ email, password });
             const user = await fetchCurrentUser(token);
+            await SecureStore.setItemAsync(AUTH_TOKEN_KEY, JSON.stringify(token));
             setAuthToken(token);
             setCurrentUser(user);
             setScreen('main');
@@ -80,7 +109,8 @@ export default function App() {
         }
     };
 
-    const handleLogout = () => {
+    const handleLogout = async () => {
+        await SecureStore.deleteItemAsync(AUTH_TOKEN_KEY).catch(() => {});
         setAuthToken(null);
         setCurrentUser(null);
         setScreen('login');
@@ -113,6 +143,14 @@ export default function App() {
         setResetEmail(null);
         setResetToken(null);
     };
+
+    if (restoring) {
+        return (
+            <View style={styles.loadingContainer}>
+                <ActivityIndicator size="large" color={theme.colors.accent} />
+            </View>
+        );
+    }
 
     return (
         <SafeAreaProvider style={styles.container}>
@@ -188,6 +226,12 @@ function getResetTokenFromUrl(url: string | null): string | null {
 const styles = StyleSheet.create({
     container: {
         flex: 1,
+        backgroundColor: theme.colors.background,
+    },
+    loadingContainer: {
+        flex: 1,
+        justifyContent: 'center',
+        alignItems: 'center',
         backgroundColor: theme.colors.background,
     },
 });
